@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { LoadingPanel } from "@/components/dashboard/ops-primitives";
 import { useFeeStructuresQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import { Plus, Edit, Trash2, Save, X } from "lucide-react";
 import { getUser, getAccessToken } from "@/services/auth-storage";
 
@@ -36,8 +37,14 @@ export default function FeeStructuresPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${getAccessToken()}` },
         body: JSON.stringify(editFormData),
       });
-      if (response.ok) { setEditingFee(null); refetch(); alert("Fee structure updated"); }
-    } catch { alert("Error updating fee structure"); }
+      if (response.ok) {
+        setEditingFee(null);
+        refetch();
+        toast.push({ severity: "success", title: "Fee structure updated", description: "The fee structure has been saved successfully." });
+      }
+    } catch {
+      toast.push({ severity: "error", title: "Update failed", description: "Could not update the fee structure. Please try again." });
+    }
   };
 
   const handleCancelEdit = () => { setEditingFee(null); setEditFormData({}); };
@@ -49,8 +56,13 @@ export default function FeeStructuresPage() {
         method: "DELETE",
         headers: { Authorization: `Bearer ${getAccessToken()}` },
       });
-      if (response.ok) { refetch(); alert("Fee structure deleted"); }
-    } catch { alert("Error deleting fee structure"); }
+      if (response.ok) {
+        refetch();
+        toast.push({ severity: "success", title: "Fee structure deleted", description: "The fee structure has been removed." });
+      }
+    } catch {
+      toast.push({ severity: "error", title: "Delete failed", description: "Could not delete the fee structure. Please try again." });
+    }
   };
 
   const handleAdd = async () => {
@@ -60,8 +72,15 @@ export default function FeeStructuresPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${getAccessToken()}` },
         body: JSON.stringify(addFormData),
       });
-      if (response.ok) { setShowAddForm(false); setAddFormData({ class_id: "", term_name: "", title: "", amount: "", due_days: "" }); refetch(); alert("Fee structure created"); }
-    } catch { alert("Error creating fee structure"); }
+      if (response.ok) {
+        setShowAddForm(false);
+        setAddFormData({ class_id: "", term_name: "", title: "", amount: "", due_days: "" });
+        refetch();
+        toast.push({ severity: "success", title: "Fee structure created", description: "The new fee structure is now active." });
+      }
+    } catch {
+      toast.push({ severity: "error", title: "Create failed", description: "Could not create the fee structure. Please try again." });
+    }
   };
 
   return (

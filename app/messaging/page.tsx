@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { toast } from "@/hooks/use-toast";
 import { AppShell } from "@/components/shell/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ export default function MessagingPage() {
 
   const handleCreateNotification = async () => {
     if (!createForm.title || !createForm.message) {
-      alert("Title and message are required");
+      toast.push({ severity: "warning", title: "Missing required fields", description: "Title and message are required to create a notification." });
       return;
     }
     setIsSubmitting(true);
@@ -39,7 +40,7 @@ export default function MessagingPage() {
         message: createForm.message,
         target_audience: createForm.target_audience,
       });
-      alert("Notification created successfully");
+      toast.push({ severity: "success", title: "Notification created", description: `Notification "${createForm.title}" has been sent successfully.` });
       setShowCreateForm(false);
       setCreateForm({
         title: "",
@@ -48,7 +49,7 @@ export default function MessagingPage() {
       });
       await refetchNotifications();
     } catch (error) {
-      alert("Error creating notification");
+      toast.push({ severity: "error", title: "Create failed", description: "Could not create the notification. Please try again." });
     } finally {
       setIsSubmitting(false);
     }
@@ -58,10 +59,10 @@ export default function MessagingPage() {
     if (!confirm(`Are you sure you want to delete notification "${title}"?`)) return;
     try {
       await apiClient.deleteNotification(id);
-      alert("Notification deleted successfully");
+      toast.push({ severity: "success", title: "Notification deleted", description: `Notification "${title}" has been removed.` });
       await refetchNotifications();
     } catch (error) {
-      alert("Error deleting notification");
+      toast.push({ severity: "error", title: "Delete failed", description: "Could not delete the notification. Please try again." });
     }
   };
 

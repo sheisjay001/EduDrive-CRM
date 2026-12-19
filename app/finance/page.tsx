@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataTable, KpiGrid, LoadingPanel, SectionTitle } from "@/components/dashboard/ops-primitives";
 import { useFeeStructuresQuery, useFinanceQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import { Edit, Trash2, Save, X } from "lucide-react";
 import { getUser } from "@/services/auth-storage";
 import { apiClient } from "@/services/api-client";
@@ -34,9 +35,9 @@ export default function FinancePage() {
       setEditingInvoice(null);
       setEditFormData({});
       refetch();
-      alert("Invoice updated");
+      toast.push({ severity: "success", title: "Invoice updated", description: "The invoice has been updated successfully." });
     } catch (error) {
-      alert("Error updating invoice");
+      toast.push({ severity: "error", title: "Update failed", description: "Could not update the invoice. Please try again." });
     }
   };
 
@@ -47,9 +48,9 @@ export default function FinancePage() {
     try {
       await apiClient.deleteInvoice(invoiceId);
       refetch();
-      alert("Invoice deleted");
+      toast.push({ severity: "success", title: "Invoice deleted", description: "The invoice has been removed." });
     } catch (error) {
-      alert("Error deleting invoice");
+      toast.push({ severity: "error", title: "Delete failed", description: "Could not delete the invoice. Please try again." });
     }
   };
 

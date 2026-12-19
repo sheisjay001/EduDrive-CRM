@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, LoadingPanel } from "@/components/dashboard/ops-primitives";
 import { useParentsQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import { Plus, Edit, Trash2, Save, X } from "lucide-react";
 import { getUser } from "@/services/auth-storage";
 import { apiClient } from "@/services/api-client";
@@ -39,9 +40,17 @@ export default function ParentsPage() {
       setEditingParent(null);
       setEditFormData({});
       refetch();
-      alert("Parent updated successfully");
-    } catch (error) {
-      alert("Error updating parent");
+      toast.push({
+        severity: "success",
+        title: "Parent updated",
+        description: "Parent record has been updated successfully.",
+      });
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Update failed",
+        description: error?.message || "Error updating parent",
+      });
     }
   };
 
@@ -51,14 +60,22 @@ export default function ParentsPage() {
   };
 
   const handleDelete = async (parentId: string) => {
-    if (!confirm("Are you sure you want to delete this parent?")) return;
+    if (!window.confirm("Are you sure you want to delete this parent?")) return;
 
     try {
       await apiClient.deleteParent(parentId);
       refetch();
-      alert("Parent deleted successfully");
-    } catch (error) {
-      alert("Error deleting parent");
+      toast.push({
+        severity: "success",
+        title: "Parent deleted",
+        description: "Parent record has been removed.",
+      });
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Delete failed",
+        description: error?.message || "Error deleting parent",
+      });
     }
   };
 
@@ -68,9 +85,17 @@ export default function ParentsPage() {
       setShowAddForm(false);
       setAddFormData({ full_name: "", email: "", phone: "", relationship: "", family_id: "" });
       refetch();
-      alert("Parent created successfully");
-    } catch (error) {
-      alert("Error creating parent");
+      toast.push({
+        severity: "success",
+        title: "Parent created",
+        description: "New parent record has been added successfully.",
+      });
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Create failed",
+        description: error?.message || "Error creating parent",
+      });
     }
   };
 

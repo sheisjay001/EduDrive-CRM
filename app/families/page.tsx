@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, LoadingPanel } from "@/components/dashboard/ops-primitives";
 import { useFamiliesQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import { Plus, Edit, Trash2, Save, X } from "lucide-react";
 import { getUser } from "@/services/auth-storage";
 import { apiClient } from "@/services/api-client";
@@ -37,9 +38,17 @@ export default function FamiliesPage() {
       setEditingFamily(null);
       setEditFormData({});
       refetch();
-      alert("Family updated successfully");
-    } catch (error) {
-      alert("Error updating family");
+      toast.push({
+        severity: "success",
+        title: "Family updated",
+        description: "Family/household record has been updated successfully.",
+      });
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Update failed",
+        description: error?.message || "Error updating family",
+      });
     }
   };
 
@@ -49,14 +58,22 @@ export default function FamiliesPage() {
   };
 
   const handleDelete = async (familyId: string) => {
-    if (!confirm("Are you sure you want to delete this family?")) return;
+    if (!window.confirm("Are you sure you want to delete this family?")) return;
 
     try {
       await apiClient.deleteFamily(familyId);
       refetch();
-      alert("Family deleted successfully");
-    } catch (error) {
-      alert("Error deleting family");
+      toast.push({
+        severity: "success",
+        title: "Family deleted",
+        description: "Family/household record has been removed.",
+      });
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Delete failed",
+        description: error?.message || "Error deleting family",
+      });
     }
   };
 
@@ -66,9 +83,17 @@ export default function FamiliesPage() {
       setShowAddForm(false);
       setAddFormData({ household_name: "", billing_contact_parent_id: "" });
       refetch();
-      alert("Family created successfully");
-    } catch (error) {
-      alert("Error creating family");
+      toast.push({
+        severity: "success",
+        title: "Family created",
+        description: "New family/household record has been added successfully.",
+      });
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Create failed",
+        description: error?.message || "Error creating family",
+      });
     }
   };
 

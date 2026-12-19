@@ -10,6 +10,7 @@ import { DataTable, LoadingPanel, SectionTitle } from "@/components/dashboard/op
 import { KanbanBoard } from "@/components/admissions/kanban-board";
 import { CreateLeadDialog } from "@/components/admissions/create-lead-dialog";
 import { useAdmissionsQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import { apiClient } from "@/services/api-client";
 import { Plus, Edit, Trash2, Save, X } from "lucide-react";
 import { getUser, getAccessToken } from "@/services/auth-storage";
@@ -73,12 +74,12 @@ export default function AdmissionsPage() {
       if (response.ok) {
         setEditingLead(null);
         refetch();
-        alert("Lead updated successfully");
+        toast.push({ severity: "success", title: "Lead updated", description: "The lead has been updated successfully." });
       } else {
-        alert("Failed to update lead");
+        toast.push({ severity: "error", title: "Update failed", description: "Could not update the lead. Please try again." });
       }
     } catch (error) {
-      alert("Error updating lead");
+      toast.push({ severity: "error", title: "Update error", description: "An unexpected error occurred while updating the lead." });
     }
   };
 
@@ -100,12 +101,12 @@ export default function AdmissionsPage() {
 
       if (response.ok) {
         refetch();
-        alert("Lead deleted successfully");
+        toast.push({ severity: "success", title: "Lead deleted", description: "The lead has been removed from the pipeline." });
       } else {
-        alert("Failed to delete lead");
+        toast.push({ severity: "error", title: "Delete failed", description: "Could not delete the lead. Please try again." });
       }
     } catch (error) {
-      alert("Error deleting lead");
+      toast.push({ severity: "error", title: "Delete error", description: "An unexpected error occurred while deleting the lead." });
     }
   };
 

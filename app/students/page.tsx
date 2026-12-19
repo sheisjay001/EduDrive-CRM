@@ -7,12 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, LoadingPanel } from "@/components/dashboard/ops-primitives";
 import { Upload, Plus, Edit, Trash2, Save, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { getUser } from "@/services/auth-storage";
 import { apiClient } from "@/services/api-client";
 import { useStudentsQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import type { StudentItem } from "@/types/crm";
 
 export default function StudentsPage() {
+  const queryClient = useQueryClient();
   const { data, isLoading, refetch } = useStudentsQuery();
   const [isImporting, setIsImporting] = useState(false);
   const [editingStudent, setEditingStudent] = useState<string | null>(null);
@@ -26,12 +29,13 @@ export default function StudentsPage() {
     class_id: "",
     family_id: "",
   });
+  const [formErrors, setFormErrors] = useState<{ first_name?: string; last_name?: string }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const user = getUser();
   const userRole = (user as { role?: string })?.role || "school_admin";
   const canEdit = ["school_admin", "admissions_officer", "teacher"].includes(userRole);
-  const canDelete = userRole === "school_admin";
+  const canDelete = ["school_admin", "teacher"].includes(userRole);
 
   const studentRows: Array<StudentItem & { first_name: string; last_name: string; class_id?: string; family_id?: string }> =
     data?.students?.map((s) => ({
@@ -50,11 +54,21 @@ export default function StudentsPage() {
 
     try {
       const result = await apiClient.importStudentsCSV(file);
-      alert(`Successfully imported ${(result as { students_created?: number }).students_created ?? 0} students`);
+      const count = (result as { students_created?: number }).students_created ?? 0;
+      toast.push({
+        severity: "success",
+        title: "Students imported",
+        description: `Successfully imported ${count} students`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
       await refetch();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error importing students:', error);
-      alert('Error importing students');
+      toast.push({
+        severity: "error",
+        title: "Import failed",
+        description: error?.message || "Error importing students",
+      });
     } finally {
       setIsImporting(false);
     }
@@ -78,10 +92,19 @@ export default function StudentsPage() {
       await apiClient.updateStudent(studentId, editFormData);
       setEditingStudent(null);
       setEditFormData({});
-      alert('Student updated successfully');
+      toast.push({
+        severity: "success",
+        title: "Student updated",
+        description: "Student record has been updated successfully.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
       await refetch();
-    } catch (error) {
-      alert('Error updating student');
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Update failed",
+        description: error?.message || "Error updating student",
+      });
     }
   };
 
@@ -91,22 +114,35 @@ export default function StudentsPage() {
   };
 
   const handleDelete = async (studentId: string) => {
-    if (!confirm('Are you sure you want to delete this student?')) return;
+    if (!window.confirm('Are you sure you want to delete this student?')) return;
 
     try {
       await apiClient.deleteStudent(studentId);
-      alert('Student deleted successfully');
+      toast.push({
+        severity: "success",
+        title: "Student deleted",
+        description: "Student record has been removed.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
       await refetch();
-    } catch (error) {
-      alert('Error deleting student');
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Delete failed",
+        description: error?.message || "Error deleting student",
+      });
     }
   };
 
   const handleAddStudent = async () => {
-    if (!addFormData.first_name || !addFormData.last_name) {
-      alert('First name and last name are required');
+    const errors: { first_name?: string; last_name?: string } = {};
+    if (!addFormData.first_name.trim()) errors.first_name = "First name is required";
+    if (!addFormData.last_name.trim()) errors.last_name = "Last name is required";
+    if (Object.keys(errors).length > 0) {
+      setFormErrors(errors);
       return;
     }
+    setFormErrors({});
     setIsSubmitting(true);
     try {
       await apiClient.createStudent({
@@ -117,7 +153,11 @@ export default function StudentsPage() {
         class_id: addFormData.class_id || undefined,
         family_id: addFormData.family_id || undefined,
       });
-      alert('Student created successfully');
+      toast.push({
+        severity: "success",
+        title: "Student created",
+        description: `${addFormData.first_name} ${addFormData.last_name} has been added successfully.`,
+      });
       setShowAddForm(false);
       setAddFormData({
         first_name: "",
@@ -127,9 +167,14 @@ export default function StudentsPage() {
         class_id: "",
         family_id: "",
       });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
       await refetch();
-    } catch (error) {
-      alert('Error creating student');
+    } catch (error: any) {
+      toast.push({
+        severity: "error",
+        title: "Create failed",
+        description: error?.message || "Error creating student",
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -145,6 +190,7 @@ export default function StudentsPage() {
       class_id: "",
       family_id: "",
     });
+    setFormErrors({});
   };
 
   return (
@@ -195,9 +241,12 @@ export default function StudentsPage() {
                 type="text"
                 value={addFormData.first_name}
                 onChange={(e) => setAddFormData({ ...addFormData, first_name: e.target.value })}
-                className="mt-2 w-full rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-sm text-white focus:border-[#d9a441] focus:outline-none"
+                className={`mt-2 w-full rounded-lg border bg-white/10 px-3 py-2 text-sm text-white focus:border-[#d9a441] focus:outline-none ${formErrors.first_name ? "border-red-500" : "border-white/20"}`}
                 placeholder="John"
               />
+              {formErrors.first_name && (
+                <p className="mt-1 text-xs text-red-400">{formErrors.first_name}</p>
+              )}
             </div>
             <div>
               <label className="text-xs uppercase tracking-[0.25em] text-[#8ea4c8]">Last Name *</label>
@@ -205,9 +254,12 @@ export default function StudentsPage() {
                 type="text"
                 value={addFormData.last_name}
                 onChange={(e) => setAddFormData({ ...addFormData, last_name: e.target.value })}
-                className="mt-2 w-full rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-sm text-white focus:border-[#d9a441] focus:outline-none"
+                className={`mt-2 w-full rounded-lg border bg-white/10 px-3 py-2 text-sm text-white focus:border-[#d9a441] focus:outline-none ${formErrors.last_name ? "border-red-500" : "border-white/20"}`}
                 placeholder="Doe"
               />
+              {formErrors.last_name && (
+                <p className="mt-1 text-xs text-red-400">{formErrors.last_name}</p>
+              )}
             </div>
             <div>
               <label className="text-xs uppercase tracking-[0.25em] text-[#8ea4c8]">Gender</label>

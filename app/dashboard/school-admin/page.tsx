@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { KpiGrid, LoadingPanel, SectionTitle, TrendPanel } from "@/components/dashboard/ops-primitives";
 import { useDashboardQuery, useCbtExamsQuery } from "@/hooks/use-crm-query";
+import { toast } from "@/hooks/use-toast";
 import { Plus, Play, Edit, Trash2, Clock, Save, X } from "lucide-react";
 import { apiClient } from "@/services/api-client";
 import type { CBTExamItem } from "@/types/crm";
@@ -31,7 +32,7 @@ export default function SchoolAdminDashboardPage() {
 
   const handleCreateExam = async () => {
     if (!createForm.title || !createForm.student_class) {
-      alert("Title and class are required");
+      toast.push({ severity: "warning", title: "Missing required fields", description: "Title and class are required to create an exam." });
       return;
     }
     setIsSubmitting(true);
@@ -42,7 +43,7 @@ export default function SchoolAdminDashboardPage() {
         duration_minutes: Number(createForm.duration_minutes) || 30,
         status: createForm.status,
       });
-      alert("Exam created successfully");
+      toast.push({ severity: "success", title: "Exam created", description: `Exam "${createForm.title}" has been created successfully.` });
       setShowCreateForm(false);
       setCreateForm({
         title: "",
@@ -52,7 +53,7 @@ export default function SchoolAdminDashboardPage() {
       });
       await refetchExams();
     } catch (error) {
-      alert("Error creating exam");
+      toast.push({ severity: "error", title: "Create failed", description: "Could not create the exam. Please try again." });
     } finally {
       setIsSubmitting(false);
     }
@@ -78,10 +79,10 @@ export default function SchoolAdminDashboardPage() {
       });
       setEditingExamId(null);
       setEditFormData({});
-      alert("Exam updated successfully");
+      toast.push({ severity: "success", title: "Exam updated", description: "The exam has been updated successfully." });
       await refetchExams();
     } catch (error) {
-      alert("Error updating exam");
+      toast.push({ severity: "error", title: "Update failed", description: "Could not update the exam. Please try again." });
     }
   };
 
@@ -93,10 +94,10 @@ export default function SchoolAdminDashboardPage() {
   const handlePlayExam = async (exam: CBTExamItem) => {
     try {
       await apiClient.updateCbtExam(exam.id, { status: "active" });
-      alert(`Exam "${exam.title}" is now active`);
+      toast.push({ severity: "success", title: "Exam activated", description: `Exam "${exam.title}" is now active.` });
       await refetchExams();
     } catch (error) {
-      alert("Error activating exam");
+      toast.push({ severity: "error", title: "Activation failed", description: "Could not activate the exam. Please try again." });
     }
   };
 
@@ -104,10 +105,10 @@ export default function SchoolAdminDashboardPage() {
     if (!confirm(`Are you sure you want to delete exam "${title}"?`)) return;
     try {
       await apiClient.deleteCbtExam(examId);
-      alert("Exam deleted successfully");
+      toast.push({ severity: "success", title: "Exam deleted", description: `Exam "${title}" has been deleted.` });
       await refetchExams();
     } catch (error) {
-      alert("Error deleting exam");
+      toast.push({ severity: "error", title: "Delete failed", description: "Could not delete the exam. Please try again." });
     }
   };
 

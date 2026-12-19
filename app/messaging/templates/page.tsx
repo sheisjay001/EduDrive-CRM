@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { toast } from "@/hooks/use-toast";
 import { AppShell } from "@/components/shell/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,8 +38,8 @@ export default function MessageTemplatesPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${getAccessToken()}` },
         body: JSON.stringify(editFormData),
       });
-      if (response.ok) { setEditingTemplate(null); refetch(); alert("Template updated"); }
-    } catch { alert("Error updating template"); }
+      if (response.ok) { setEditingTemplate(null); refetch(); toast.push({ severity: "success", title: "Template updated", description: "Your changes have been saved." }); }
+    } catch { toast.push({ severity: "error", title: "Update failed", description: "Could not update the template. Please try again." }); }
   };
 
   const handleCancelEdit = () => { setEditingTemplate(null); setEditFormData({}); };
@@ -50,8 +51,8 @@ export default function MessageTemplatesPage() {
         method: "DELETE",
         headers: { Authorization: `Bearer ${getAccessToken()}` },
       });
-      if (response.ok) { refetch(); alert("Template deleted"); }
-    } catch { alert("Error deleting template"); }
+      if (response.ok) { refetch(); toast.push({ severity: "success", title: "Template deleted", description: "The template has been removed." }); }
+    } catch { toast.push({ severity: "error", title: "Delete failed", description: "Could not delete the template. Please try again." }); }
   };
 
   const handleAdd = async () => {
@@ -61,8 +62,8 @@ export default function MessageTemplatesPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${getAccessToken()}` },
         body: JSON.stringify(addFormData),
       });
-      if (response.ok) { setShowAddForm(false); setAddFormData({ name: "", channel: "", use_case: "", content: "" }); refetch(); alert("Template created"); }
-    } catch { alert("Error creating template"); }
+      if (response.ok) { setShowAddForm(false); setAddFormData({ name: "", channel: "", use_case: "", content: "" }); refetch(); toast.push({ severity: "success", title: "Template created", description: "New template has been added successfully." }); }
+    } catch { toast.push({ severity: "error", title: "Create failed", description: "Could not create the template. Please try again." }); }
   };
 
   return (

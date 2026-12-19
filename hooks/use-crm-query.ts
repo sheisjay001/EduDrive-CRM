@@ -62,6 +62,13 @@ export function useStudentsQuery() {
   });
 }
 
+export function useMyStudentsQuery() {
+  return useQuery({
+    queryKey: ["myStudents"],
+    queryFn: () => apiClient.getMyStudents(),
+  });
+}
+
 export function useStudentQuery(studentId: string) {
   return useQuery({
     queryKey: ["student", studentId],

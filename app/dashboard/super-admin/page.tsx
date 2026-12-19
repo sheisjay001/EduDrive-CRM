@@ -33,25 +33,29 @@ export default function SuperAdminDashboardPage() {
                 title="School Performance Overview"
                 description="Key metrics across all managed schools"
               />
-              <div className="grid gap-4 mt-4 md:grid-cols-3">
-                {[
-                  { name: "Greenfield College", students: 1250, revenue: "₦850K", status: "Excellent" },
-                  { name: "Springfield Academy", students: 890, revenue: "₦620K", status: "Good" },
-                  { name: "Riverside School", students: 650, revenue: "₦420K", status: "Needs Attention" },
-                ].map((school) => (
-                  <div key={school.name} className="rounded-xl border border-white/10 bg-white/5 p-4">
-                    <div className="flex items-center justify-between">
-                      <p className="font-semibold text-white">{school.name}</p>
-                      <Badge tone={school.status === "Excellent" ? "good" : school.status === "Good" ? "neutral" : "warn"}>
-                        {school.status}
-                      </Badge>
+              <div className="mt-4 grid gap-4 md:grid-cols-3">
+                {data.schools && Array.isArray(data.schools) && data.schools.length > 0 ? (
+                  data.schools.map((school: { name: string; students?: number; revenue?: string; status?: string }) => (
+                    <div key={school.name} className="rounded-xl border border-white/10 bg-white/5 p-4">
+                      <div className="flex items-center justify-between">
+                        <p className="font-semibold text-white">{school.name}</p>
+                        {school.status && (
+                          <Badge tone={school.status === "Excellent" ? "good" : school.status === "Good" ? "neutral" : "warn"}>
+                            {school.status}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-3 space-y-2">
+                        {school.students !== undefined && <p className="text-sm text-[#9eb1cf]">Students: {school.students}</p>}
+                        {school.revenue && <p className="text-sm text-[#9eb1cf]">Revenue: {school.revenue}</p>}
+                      </div>
                     </div>
-                    <div className="mt-3 space-y-2">
-                      <p className="text-sm text-[#9eb1cf]">Students: {school.students}</p>
-                      <p className="text-sm text-[#9eb1cf]">Revenue: {school.revenue}</p>
-                    </div>
-                  </div>
-                ))}
+                  ))
+                ) : (
+                  <Card className="p-6 md:col-span-3 text-center bg-white/5 border-white/10">
+                    <p className="text-sm text-[#9eb1cf]">No schools yet — create your first school to see metrics here.</p>
+                  </Card>
+                )}
               </div>
             </Card>
 

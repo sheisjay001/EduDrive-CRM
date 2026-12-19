@@ -212,6 +212,9 @@ export const apiClient = {
   getStudents() {
     return request<StudentsResponse>("/students", {} as StudentsResponse);
   },
+  getMyStudents() {
+    return request<any>("/teacher/my-students", [] as any);
+  },
   getFinance() {
     return request<FinanceResponse>("/finance/overview", {} as FinanceResponse);
   },
@@ -601,6 +604,92 @@ export const apiClient = {
         method: "PATCH",
         body: JSON.stringify(payload),
       },
+    );
+  },
+  listUsers(params?: { page?: number; per_page?: number }) {
+    const query = new URLSearchParams();
+    if (params?.page !== undefined) query.set("page", String(params.page));
+    if (params?.per_page !== undefined) query.set("per_page", String(params.per_page));
+    const qs = query.toString();
+    return request<{ users: any[]; total: number; page: number; per_page: number }>(
+      `/settings/users${qs ? `?${qs}` : ""}`,
+      { users: [], total: 0, page: params?.page ?? 1, per_page: params?.per_page ?? 25 },
+    );
+  },
+  createUser(body: { full_name: string; email: string; role: string; password: string }) {
+    return request<{ success: boolean; user_id?: string; temporary_password?: string }>(
+      "/settings/users",
+      {} as { success: boolean; user_id?: string; temporary_password?: string },
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+  updateUser(userId: string, body: Record<string, any>) {
+    return request<any>(
+      `/settings/users/${userId}`,
+      {} as any,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+  deleteUser(userId: string, force = false) {
+    return request<{ success: boolean }>(
+      `/settings/users/${userId}?force=${force}`,
+      {} as { success: boolean },
+      {
+        method: "DELETE",
+      },
+    );
+  },
+  resetUserPassword(userId: string) {
+    return request<{ success: boolean; temporary_password?: string }>(
+      `/settings/users/${userId}/reset-password`,
+      { success: true, temporary_password: "ChangeMe123!" },
+      {
+        method: "POST",
+      },
+    );
+  },
+  listRoles() {
+    return request<{ roles: any[]; user_count?: number[] }>(
+      "/settings/roles",
+      { roles: [] },
+    );
+  },
+  grantPermission(userId: string, permission: string, action: string) {
+    return request<any>(
+      "/user-admin/permissions/grant",
+      {} as any,
+      {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId, permission_name: permission, action }),
+      },
+    );
+  },
+  revokePermission(userId: string, permission: string, action: string) {
+    return request<any>(
+      "/user-admin/permissions/revoke",
+      {} as any,
+      {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId, permission_name: permission, action }),
+      },
+    );
+  },
+  permissionsSummary() {
+    return request<any>(
+      "/user-admin/permissions/summary",
+      {} as any,
+    );
+  },
+  roleMatrix() {
+    return request<any>(
+      "/user-admin/role-matrix",
+      {} as any,
     );
   },
 };
