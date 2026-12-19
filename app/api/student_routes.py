@@ -31,7 +31,7 @@ class StudentUpdateRequest(BaseModel):
 
 def check_student_permission(user: AuthUser) -> bool:
     """Check if user has permission to manage students"""
-    allowed_roles = ["school_admin", "admission_officer", "teacher"]
+    allowed_roles = ["school_admin", "admissions_officer", "teacher"]
     return user.role in allowed_roles
 
 @router.post("/")

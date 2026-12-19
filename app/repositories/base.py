@@ -2,7 +2,7 @@ from typing import Generic, TypeVar, Type, List, Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import select, and_, or_, func
 from app.database.base import Base
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ class BaseRepository(Generic[ModelType]):
         try:
             db_obj = self.model(**kwargs)
             if hasattr(db_obj, 'created_at'):
-                db_obj.created_at = datetime.utcnow()
+                db_obj.created_at = datetime.now(timezone.utc)
             self.session.add(db_obj)
             self.session.commit()
             self.session.refresh(db_obj)
@@ -97,7 +97,7 @@ class BaseRepository(Generic[ModelType]):
             for field, value in kwargs.items():
                 setattr(db_obj, field, value)
             if hasattr(db_obj, 'updated_at'):
-                db_obj.updated_at = datetime.utcnow()
+                db_obj.updated_at = datetime.now(timezone.utc)
             self.session.commit()
             self.session.refresh(db_obj)
             logger.info(f"Updated {self.model.__name__} with id {db_obj.id}")
@@ -113,7 +113,7 @@ class BaseRepository(Generic[ModelType]):
             if soft_delete and hasattr(db_obj, 'deleted_at'):
                 db_obj.deleted_at = datetime.utcnow()
                 if hasattr(db_obj, 'updated_at'):
-                    db_obj.updated_at = datetime.utcnow()
+                    db_obj.updated_at = datetime.now(timezone.utc)
                 self.session.commit()
                 logger.info(f"Soft deleted {self.model.__name__} with id {db_obj.id}")
             else:
@@ -156,7 +156,7 @@ class BaseRepository(Generic[ModelType]):
             db_objects = []
             for item in items:
                 if hasattr(self.model, 'created_at'):
-                    item['created_at'] = datetime.utcnow()
+                    item['created_at'] = datetime.utcutcn
                 db_obj = self.model(**item)
                 db_objects.append(db_obj)
                 self.session.add(db_obj)
@@ -176,7 +176,7 @@ class BaseRepository(Generic[ModelType]):
         """Bulk update records with transaction support"""
         try:
             if hasattr(self.model, 'updated_at'):
-                update_data['updated_at'] = datetime.utcnow()
+                update_data['updated_at'] = datetime.now(timezone.utc)
             
             for obj in objects:
                 for field, value in update_data.items():
@@ -198,9 +198,9 @@ class BaseRepository(Generic[ModelType]):
         try:
             if soft_delete and hasattr(self.model, 'deleted_at'):
                 for obj in objects:
-                    obj.deleted_at = datetime.utcnow()
+                    obj.deleted_at = datetime.now(timezone.utc)
                     if hasattr(obj, 'updated_at'):
-                        obj.updated_at = datetime.utcnow()
+                        obj.updated_at = datetime.now(timezone.utc)
             else:
                 for obj in objects:
                     self.session.delete(obj)

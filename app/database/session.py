@@ -14,9 +14,10 @@ def get_tidb_connection():
             # Load CA certificate from file
             ssl_context.load_verify_locations(cafile=settings.tidb_ca_path)
         else:
-            # For TiDB Cloud, use SSL without custom CA
+            # For TiDB Cloud, use SSL with certificate verification
+            # WARNING: In production, always provide a valid CA certificate
             ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
+            ssl_context.verify_mode = ssl.CERT_REQUIRED
         
         connection = pymysql.connect(
             host=settings.tidb_host,

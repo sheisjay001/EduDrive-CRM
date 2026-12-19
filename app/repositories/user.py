@@ -52,8 +52,8 @@ class UserRepository(BaseRepository[User]):
 
     def update_last_login(self, user: User) -> User:
         """Update user's last login timestamp"""
-        from datetime import datetime
-        return self.update(user, last_login_at=datetime.utcnow())
+        from datetime import datetime, timezone
+        return self.update(user, last_login_at=datetime.now(timezone.utc))
 
     def get_by_role(self, school_id: str, role: str, pagination: Optional[PaginationParams] = None) -> List[User] | PaginatedResult:
         """Get users by specific role within a school"""
@@ -125,8 +125,8 @@ class UserRepository(BaseRepository[User]):
     def get_active_users(self, school_id: str, pagination: Optional[PaginationParams] = None) -> List[User] | PaginatedResult:
         """Get active users (users who have logged in recently)"""
         try:
-            from datetime import datetime, timedelta
-            recent_date = datetime.utcnow() - timedelta(days=30)
+            from datetime import datetime, timezone, timedelta
+            recent_date = datetime.now(timezone.utc) - timedelta(days=30)
             stmt = select(User).where(
                 User.school_id == school_id,
                 User.last_login_at >= recent_date

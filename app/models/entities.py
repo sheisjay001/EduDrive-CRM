@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID, uuid4
 
@@ -31,7 +31,7 @@ class School(Base):
     school_type: Mapped[str] = mapped_column(String(50), default="Secondary")
     primary_color: Mapped[str] = mapped_column(String(20), default="#14213D")
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Role(Base):
@@ -41,7 +41,7 @@ class Role(Base):
     school_id: Mapped[str] = mapped_column(ForeignKey("schools.id"), index=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     permissions: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class User(Base):
@@ -55,7 +55,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Family(Base):
@@ -67,7 +67,7 @@ class Family(Base):
     billing_contact_parent_id: Mapped[str | None] = mapped_column(ForeignKey("parents.id"))
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
     notes: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Parent(Base):
@@ -82,7 +82,7 @@ class Parent(Base):
     phone: Mapped[str] = mapped_column(String(30))
     preferred_channel: Mapped[str] = mapped_column(String(30), default="email")
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Student(Base):
@@ -99,7 +99,7 @@ class Student(Base):
     gender: Mapped[str] = mapped_column(String(20))
     date_of_birth: Mapped[datetime | None] = mapped_column(DateTime)
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Class(Base):
@@ -111,7 +111,7 @@ class Class(Base):
     arm: Mapped[str] = mapped_column(String(10))
     level_group: Mapped[str] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Lead(Base):
@@ -130,7 +130,7 @@ class Lead(Base):
     follow_up_at: Mapped[datetime | None] = mapped_column(DateTime)
     notes: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Invoice(Base):
@@ -146,7 +146,7 @@ class Invoice(Base):
     due_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="issued", index=True)
     issued_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Payment(Base):
@@ -159,7 +159,7 @@ class Payment(Base):
     method: Mapped[str] = mapped_column(String(50), nullable=False)
     provider_reference: Mapped[str] = mapped_column(String(100))
     paid_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Ticket(Base):
@@ -175,7 +175,7 @@ class Ticket(Base):
     status: Mapped[str] = mapped_column(String(30), default="open", index=True)
     sla_due_at: Mapped[datetime | None] = mapped_column(DateTime)
     description: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class MessageLog(Base):
@@ -189,7 +189,7 @@ class MessageLog(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     delivery_status: Mapped[str] = mapped_column(String(30), default="queued")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class ActivityLog(Base):
@@ -202,7 +202,7 @@ class ActivityLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(40))
     action: Mapped[str] = mapped_column(String(120), nullable=False)
     meta_data: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class BusRoute(Base):
@@ -216,8 +216,8 @@ class BusRoute(Base):
     driver_name: Mapped[str | None] = mapped_column(String(150))
     vehicle_number: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(30), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
 class BusStop(Base):
@@ -229,7 +229,7 @@ class BusStop(Base):
     stop_name: Mapped[str] = mapped_column(String(150), nullable=False)
     location: Mapped[str | None] = mapped_column(Text)
     stop_order: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class StudentTransport(Base):
@@ -243,8 +243,8 @@ class StudentTransport(Base):
     pickup_location: Mapped[str | None] = mapped_column(Text)
     dropoff_location: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(30), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
 class Vehicle(Base):
@@ -261,4 +261,4 @@ class Vehicle(Base):
     last_known_lng: Mapped[float | None] = mapped_column(Float)
     last_updated: Mapped[datetime | None] = mapped_column(DateTime)
     status: Mapped[str] = mapped_column(String(30), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))

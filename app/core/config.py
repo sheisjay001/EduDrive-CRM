@@ -15,7 +15,9 @@ class Settings(BaseSettings):
     tidb_ca_path: str = ""
     
     # JWT Configuration
-    jwt_secret_key: str = "change-me"
+    # WARNING: In production, always set JWT_SECRET_KEY via environment variable
+    # Generate a secure key using: python -c "import secrets; print(secrets.token_urlsafe(32))"
+    jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     allowed_origins: list[str] = ["https://edudrive-crm.onrender.com", "http://localhost:3000", "http://127.0.0.1:3000"]

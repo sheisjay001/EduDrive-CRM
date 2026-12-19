@@ -97,17 +97,17 @@ class LeadRepository(BaseRepository[Lead]):
     def get_follow_ups(self, school_id: str, pagination: Optional[PaginationParams] = None) -> List[Lead] | PaginatedResult:
         """Get leads that need follow-up (follow_up_at has passed) with optional pagination"""
         try:
-            from datetime import datetime
+            from datetime import datetime, timezone
             stmt = select(Lead).where(
                 Lead.school_id == school_id,
-                Lead.follow_up_at <= datetime.utcnow()
+                Lead.follow_up_at <= datetime.now(timezone.utc)
             )
             
             if pagination:
                 from sqlalchemy import func
                 total_stmt = select(func.count()).select_from(Lead).where(
                     Lead.school_id == school_id,
-                    Lead.follow_up_at <= datetime.utcnow()
+                    Lead.follow_up_at <= datetime.now(timezone.utc)
                 )
                 total_result = self.session.execute(total_stmt)
                 total = total_result.scalar()
@@ -201,8 +201,8 @@ class LeadRepository(BaseRepository[Lead]):
     def get_stale_leads(self, school_id: str, days: int = 30, pagination: Optional[PaginationParams] = None) -> List[Lead] | PaginatedResult:
         """Get leads that haven't been updated in specified days"""
         try:
-            from datetime import datetime, timedelta
-            stale_date = datetime.utcnow() - timedelta(days=days)
+            from datetime import datetime, timezone, timedelta
+            stale_date = datetime.now(timezone.utc) - timedelta(days=days)
             stmt = select(Lead).where(
                 Lead.school_id == school_id,
                 Lead.updated_at < stale_date,

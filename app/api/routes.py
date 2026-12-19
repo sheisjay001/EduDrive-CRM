@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from typing import Optional
 import uuid
+from pymysql import IntegrityError
 from app.core.auth import get_current_user, require_any_role, require_role, AuthUser, has_permission, authenticate_user, create_tokens_for_user
 from app.database.session import get_db
 from app.schemas.crm import (
@@ -38,13 +39,14 @@ from app.schemas.crm import (
     ParentDetailResponse,
     ParentsResponse,
     ReportsResponse,
+    SettingGroup,
+    SettingItem,
     SettingsResponse,
     StaffResponse,
     StudentDetailResponse,
     StudentsResponse,
     TicketDetailResponse,
 )
-from app.services import demo_data
 from app.api.activity_routes import router as activity_router
 from app.api.reminder_routes import router as reminder_router
 from app.api.calendar_routes import router as calendar_router
@@ -98,6 +100,16 @@ router.include_router(timetable_router)
 router.include_router(enhanced_results_router)
 router.include_router(teacher_router)
 router.include_router(notifications_router)
+
+LEAD_STAGE_ALLOWLIST = {'new', 'contacted', 'assessment_scheduled', 'application_received', 'accepted', 'declined', 'lost', 'enrolled'}
+
+TICKET_STATUS_TRANSITIONS = {
+    'open': {'in_progress', 'escalated', 'closed'},
+    'in_progress': {'open', 'escalated', 'resolved', 'closed'},
+    'escalated': {'in_progress', 'resolved', 'closed'},
+    'resolved': {'closed'},
+    'closed': set(),
+}
 
 
 @router.post("/auth/login", response_model=AuthResponse)
@@ -278,37 +290,125 @@ def dashboard_summary(current_user: AuthUser = Depends(get_current_user)) -> Das
     if not has_permission(current_user, "dashboard:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
     
-    # Fetch actual school name from database
     db = get_db()
     cursor = db.cursor()
     try:
+        # Fetch school name
+        school_name = "Your School"
         if current_user.schoolId:
             cursor.execute("SELECT name FROM schools WHERE id = %s", (current_user.schoolId,))
             school_result = cursor.fetchone()
             school_name = school_result['name'] if school_result else "Your School"
-        else:
-            school_name = "Your School"
+        
+        # Fetch KPI data from database
+        cursor.execute("SELECT COUNT(*) as count FROM students WHERE school_id = %s", (current_user.schoolId,))
+        student_count = cursor.fetchone()['count']
+        
+        cursor.execute("SELECT COUNT(*) as count FROM leads WHERE school_id = %s AND stage != 'converted'", (current_user.schoolId,))
+        lead_count = cursor.fetchone()['count']
+        
+        cursor.execute("SELECT COUNT(*) as count FROM tickets WHERE school_id = %s AND status != 'resolved'", (current_user.schoolId,))
+        ticket_count = cursor.fetchone()['count']
+        
+        cursor.execute("SELECT SUM(amount_due - amount_paid) as outstanding FROM invoices WHERE school_id = %s", (current_user.schoolId,))
+        outstanding_result = cursor.fetchone()
+        outstanding = outstanding_result['outstanding'] if outstanding_result and outstanding_result['outstanding'] else 0
+        
+        # Return dashboard with real data
+        return DashboardResponse(
+            schoolName=school_name,
+            sessionLabel="Current Term",
+            kpis=[
+                KpiCard(label="Total Students", value=str(student_count), change="Active students", tone="neutral"),
+                KpiCard(label="Active Leads", value=str(lead_count), change="In admissions pipeline", tone="neutral"),
+                KpiCard(label="Outstanding Fees", value=f"NGN {outstanding:,.0f}", change="Pending collection", tone="warn" if outstanding > 0 else "good"),
+                KpiCard(label="Open Tickets", value=str(ticket_count), change="Help desk active", tone="neutral"),
+            ],
+            pipeline=[],
+            activity=[],
+            revenueTrend=[],
+        )
+    except Exception as e:
+        print(f"Error fetching dashboard: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
     finally:
         cursor.close()
-    
-    # Get dashboard data and update school name
-    dashboard = demo_data.get_dashboard()
-    dashboard.schoolName = school_name
-    return dashboard
 
 
 @router.get("/leads", response_model=AdmissionsResponse)
 def leads(current_user: AuthUser = Depends(get_current_user)) -> AdmissionsResponse:
     if not has_permission(current_user, "leads:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_admissions()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT id, first_name, last_name, parent_name, parent_email, parent_phone, source, stage, interested_class, created_at
+            FROM leads WHERE school_id = %s
+        """
+        cursor.execute(query, (current_user.schoolId,))
+        leads_data = cursor.fetchall()
+        
+        lead_items = [
+            LeadItem(
+                id=lead['id'],
+                childName=f"{lead['first_name']} {lead['last_name']}",
+                parentName=lead['parent_name'],
+                source=lead['source'],
+                stage=lead['stage'],
+                classInterest=lead['interested_class'],
+                followUp="TBD"
+            )
+            for lead in leads_data
+        ]
+        
+        return AdmissionsResponse(pipeline=[], leads=lead_items)
+    except Exception as e:
+        print(f"Error fetching leads: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/leads/{lead_id}", response_model=LeadDetailResponse)
 def lead_detail(lead_id: str, current_user: AuthUser = Depends(get_current_user)) -> LeadDetailResponse:
     if not has_permission(current_user, "leads:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_lead_detail(lead_id)
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT id, first_name, last_name, parent_name, parent_email, parent_phone, source, stage, interested_class, notes, created_at
+            FROM leads WHERE id = %s AND school_id = %s
+        """
+        cursor.execute(query, (lead_id, current_user.schoolId))
+        lead = cursor.fetchone()
+        
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        
+        return LeadDetailResponse(
+            id=lead['id'],
+            childName=f"{lead['first_name']} {lead['last_name']}",
+            parentName=lead['parent_name'],
+            parentEmail=lead['parent_email'],
+            parentPhone=lead['parent_phone'],
+            source=lead['source'],
+            stage=lead['stage'],
+            classInterest=lead['interested_class'],
+            followUp="TBD",
+            notes=lead['notes'] or "",
+            createdAt=lead['created_at'].isoformat() if lead['created_at'] else "",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error fetching lead detail: {e}")
+        raise HTTPException(status_code=500, detail="An error occurred while fetching the lead.")
+    finally:
+        cursor.close()
 
 
 @router.post("/leads", response_model=LeadDetailResponse)
@@ -334,7 +434,24 @@ def create_lead(payload: LeadCreateRequest, current_user: AuthUser = Depends(req
             payload.interestedClass
         ))
         db.commit()
-        return demo_data.get_lead_detail(lead_id)
+        
+        # Fetch the created lead
+        cursor.execute("SELECT * FROM leads WHERE id = %s", (lead_id,))
+        lead = cursor.fetchone()
+        
+        return LeadDetailResponse(
+            id=lead['id'],
+            childName=f"{lead['first_name']} {lead['last_name']}",
+            parentName=lead['parent_name'],
+            parentEmail=lead['parent_email'],
+            parentPhone=lead['parent_phone'],
+            source=lead['source'],
+            stage=lead['stage'],
+            classInterest=lead['interested_class'],
+            followUp="TBD",
+            notes=lead['notes'] or "",
+            createdAt=lead['created_at'].isoformat() if lead['created_at'] else "",
+        )
     except Exception as e:
         db.rollback()
         print(f"Error creating lead: {e}")
@@ -377,7 +494,24 @@ def update_lead(lead_id: str, payload: LeadUpdateRequest, current_user: AuthUser
             raise HTTPException(status_code=404, detail="Lead not found")
         
         db.commit()
-        return demo_data.get_lead_detail(lead_id)
+        
+        # Fetch the updated lead
+        cursor.execute("SELECT * FROM leads WHERE id = %s", (lead_id,))
+        lead = cursor.fetchone()
+        
+        return LeadDetailResponse(
+            id=lead['id'],
+            childName=f"{lead['first_name']} {lead['last_name']}",
+            parentName=lead['parent_name'],
+            parentEmail=lead['parent_email'],
+            parentPhone=lead['parent_phone'],
+            source=lead['source'],
+            stage=lead['stage'],
+            classInterest=lead['interested_class'],
+            followUp="TBD",
+            notes=lead['notes'] or "",
+            createdAt=lead['created_at'].isoformat() if lead['created_at'] else "",
+        )
     except HTTPException:
         db.rollback()
         raise
@@ -394,29 +528,73 @@ def update_lead_stage(lead_id: str, payload: dict, current_user: AuthUser = Depe
     db = get_db()
     cursor = db.cursor()
     try:
+        stage_value = payload.get("stage", "new")
+        if stage_value not in LEAD_STAGE_ALLOWLIST:
+            raise HTTPException(
+                status_code=422,
+                detail={"detail": "Invalid stage", "allowed": sorted(list(LEAD_STAGE_ALLOWLIST))}
+            )
+        if stage_value == 'lost':
+            lost_reason = payload.get("lost_reason") or payload.get("lostReason")
+            if not lost_reason or not isinstance(lost_reason, str) or not lost_reason.strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="lost_reason is required when stage is 'lost'"
+                )
         query = "UPDATE leads SET stage = %s, updated_at = NOW() WHERE id = %s AND school_id = %s"
-        cursor.execute(query, (payload.get("stage", "new"), lead_id, current_user.schoolId))
+        cursor.execute(query, (stage_value, lead_id, current_user.schoolId))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Lead not found")
         db.commit()
-        return {"id": lead_id, "stage": payload.get("stage", "new")}
+        return {"id": lead_id, "stage": stage_value}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error updating lead stage: {e}")
+        raise HTTPException(status_code=500, detail="An error occurred while updating the lead stage.")
     finally:
         cursor.close()
 
 
 @router.delete("/leads/{lead_id}")
-def delete_lead(lead_id: str, current_user: AuthUser = Depends(require_any_role(["school_admin", "admissions_officer"]))) -> dict:
+def delete_lead(
+    lead_id: str,
+    force: bool = Query(default=False),
+    current_user: AuthUser = Depends(require_any_role(["school_admin", "admissions_officer", "super_admin"]))
+) -> dict:
     db = get_db()
     cursor = db.cursor()
     try:
-        query = "DELETE FROM leads WHERE id = %s AND school_id = %s"
-        cursor.execute(query, (lead_id, current_user.schoolId))
+        if force:
+            if current_user.role != "super_admin":
+                raise HTTPException(status_code=403, detail="Only super_admin can force hard delete")
+            query = "DELETE FROM leads WHERE id = %s AND school_id = %s"
+            cursor.execute(query, (lead_id, current_user.schoolId))
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Lead not found")
+        else:
+            try:
+                query = "UPDATE leads SET status = 'inactive', updated_at = NOW() WHERE id = %s AND school_id = %s"
+                cursor.execute(query, (lead_id, current_user.schoolId))
+                if cursor.rowcount == 0:
+                    raise HTTPException(status_code=404, detail="Lead not found")
+            except Exception as col_err:
+                print(f"Status column missing, falling back to DELETE: {col_err}")
+                query = "DELETE FROM leads WHERE id = %s AND school_id = %s"
+                cursor.execute(query, (lead_id, current_user.schoolId))
+                if cursor.rowcount == 0:
+                    raise HTTPException(status_code=404, detail="Lead not found")
         db.commit()
-        return {"success": True, "id": lead_id}
+        return {"success": True, "id": lead_id, "force": force}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error deleting lead: {e}")
+        raise HTTPException(status_code=500, detail="An error occurred while deleting the lead.")
     finally:
         cursor.close()
 
@@ -425,23 +603,84 @@ def delete_lead(lead_id: str, current_user: AuthUser = Depends(require_any_role(
 def families(current_user: AuthUser = Depends(get_current_user)) -> FamiliesResponse:
     if not has_permission(current_user, "families:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_families()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT f.id, f.household_name, f.status, f.created_at,
+                   COUNT(DISTINCT p.id) as guardian_count,
+                   COUNT(DISTINCT s.id) as student_count
+            FROM families f
+            LEFT JOIN parents p ON f.id = p.family_id
+            LEFT JOIN students s ON f.id = s.family_id
+            WHERE f.school_id = %s
+            GROUP BY f.id
+        """
+        cursor.execute(query, (current_user.schoolId,))
+        families_data = cursor.fetchall()
+        
+        households = [
+            HouseholdItem(
+                id=f['id'],
+                householdName=f['household_name'],
+                guardians=[],
+                students=f['student_count'] or 0,
+                balance="NGN 0",
+                status=f['status']
+            )
+            for f in families_data
+        ]
+        
+        return FamiliesResponse(households=households)
+    except Exception as e:
+        print(f"Error fetching families: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/families/{family_id}", response_model=FamilyDetailResponse)
 def family_detail(family_id: str, current_user: AuthUser = Depends(get_current_user)) -> FamilyDetailResponse:
     if not has_permission(current_user, "families:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    supabase = get_supabase_client()
+    
+    db = get_db()
+    cursor = db.cursor()
     try:
-        result = supabase.table('families').select('*').eq('id', family_id).eq('school_id', current_user.schoolId).execute()
-        if not result.data:
+        query = "SELECT * FROM families WHERE id = %s AND school_id = %s"
+        cursor.execute(query, (family_id, current_user.schoolId))
+        family = cursor.fetchone()
+        
+        if not family:
             raise HTTPException(status_code=404, detail="Family not found")
-        return demo_data.get_family_detail(family_id)
+        
+        # Get guardians
+        cursor.execute("SELECT full_name FROM parents WHERE family_id = %s", (family_id,))
+        guardians = [p['full_name'] for p in cursor.fetchall()]
+        
+        # Get students
+        cursor.execute("SELECT first_name, last_name FROM students WHERE family_id = %s", (family_id,))
+        students = [f"{s['first_name']} {s['last_name']}" for s in cursor.fetchall()]
+        
+        return FamilyDetailResponse(
+            id=family['id'],
+            householdName=family['household_name'],
+            guardians=guardians,
+            students=students,
+            balance="NGN 0",
+            status=family['status'],
+            lastPayment="N/A",
+            openTickets=0,
+            notes=family['notes'] or "",
+        )
     except HTTPException:
         raise
     except Exception as e:
+        print(f"Error fetching family detail: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.post("/families")
@@ -449,6 +688,17 @@ def create_family(payload: dict, current_user: AuthUser = Depends(require_any_ro
     db = get_db()
     cursor = db.cursor()
     try:
+        household_name = payload.get('household_name')
+        if not household_name or not str(household_name).strip():
+            raise HTTPException(status_code=422, detail="household_name is required")
+
+        cursor.execute(
+            "SELECT 1 FROM families WHERE school_id = %s AND household_name = %s",
+            (current_user.schoolId, household_name)
+        )
+        if cursor.fetchone():
+            raise HTTPException(status_code=409, detail="Family with this household name already exists")
+
         family_id = str(uuid.uuid4())
         query = """
             INSERT INTO families (id, school_id, household_name, billing_contact_parent_id, status, created_at)
@@ -457,15 +707,23 @@ def create_family(payload: dict, current_user: AuthUser = Depends(require_any_ro
         cursor.execute(query, (
             family_id,
             current_user.schoolId,
-            payload.get('household_name'),
+            household_name,
             payload.get('billing_contact_parent_id'),
             'active'
         ))
         db.commit()
         return {"success": True, "family_id": family_id}
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as e:
+        db.rollback()
+        print(f"Integrity error creating family: {e}")
+        raise HTTPException(status_code=409, detail="Family with this household name already exists")
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error creating family: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create family")
     finally:
         cursor.close()
 
@@ -508,17 +766,53 @@ def update_family(family_id: str, payload: dict, current_user: AuthUser = Depend
 
 
 @router.delete("/families/{family_id}")
-def delete_family(family_id: str, current_user: AuthUser = Depends(require_role("school_admin"))) -> dict:
+def delete_family(
+    family_id: str,
+    force: bool = Query(False, description="If True, hard-delete. Only super_admin may use this."),
+    current_user: AuthUser = Depends(require_role("school_admin"))
+) -> dict:
     db = get_db()
     cursor = db.cursor()
     try:
-        query = "DELETE FROM families WHERE id = %s AND school_id = %s"
-        cursor.execute(query, (family_id, current_user.schoolId))
+        cursor.execute(
+            "SELECT COUNT(*) as cnt FROM students WHERE family_id = %s AND status = 'active' AND school_id = %s",
+            (family_id, current_user.schoolId)
+        )
+        count = cursor.fetchone()['cnt']
+        if count > 0:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "ACTIVE_STUDENTS",
+                    "message": "Cannot delete family with active students. Reassign or archive students first."
+                }
+            )
+
+        if force:
+            if current_user.role != "super_admin":
+                raise HTTPException(status_code=403, detail="Only super_admin may hard-delete families")
+            cursor.execute(
+                "DELETE FROM families WHERE id = %s AND school_id = %s",
+                (family_id, current_user.schoolId)
+            )
+        else:
+            cursor.execute(
+                "UPDATE families SET status = 'inactive', updated_at = NOW() WHERE id = %s AND school_id = %s",
+                (family_id, current_user.schoolId)
+            )
+
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Family not found")
+
         db.commit()
         return {"success": True, "id": family_id}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error deleting family: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete family")
     finally:
         cursor.close()
 
@@ -527,23 +821,79 @@ def delete_family(family_id: str, current_user: AuthUser = Depends(require_role(
 def parents(current_user: AuthUser = Depends(get_current_user)) -> ParentsResponse:
     if not has_permission(current_user, "parents:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_parents()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT p.id, p.full_name, p.relationship, p.phone, p.email, p.preferred_channel,
+                   s.first_name, s.last_name
+            FROM parents p
+            LEFT JOIN students s ON p.family_id = s.family_id
+            WHERE p.school_id = %s
+        """
+        cursor.execute(query, (current_user.schoolId,))
+        parents_data = cursor.fetchall()
+        
+        parent_items = []
+        for p in parents_data:
+            parent_items.append(
+                ParentItem(
+                    id=p['id'],
+                    name=p['full_name'],
+                    relationship=p['relationship'],
+                    studentName=f"{p['first_name']} {p['last_name']}" if p['first_name'] else "Unknown",
+                    phone=p['phone'],
+                    email=p['email'],
+                    status="Active"
+                )
+            )
+        
+        return ParentsResponse(parents=parent_items)
+    except Exception as e:
+        print(f"Error fetching parents: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/parents/{parent_id}", response_model=ParentDetailResponse)
 def parent_detail(parent_id: str, current_user: AuthUser = Depends(get_current_user)) -> ParentDetailResponse:
     if not has_permission(current_user, "parents:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    supabase = get_supabase_client()
+    
+    db = get_db()
+    cursor = db.cursor()
     try:
-        result = supabase.table('parents').select('*').eq('id', parent_id).eq('school_id', current_user.schoolId).execute()
-        if not result.data:
+        query = "SELECT * FROM parents WHERE id = %s AND school_id = %s"
+        cursor.execute(query, (parent_id, current_user.schoolId))
+        parent = cursor.fetchone()
+        
+        if not parent:
             raise HTTPException(status_code=404, detail="Parent not found")
-        return demo_data.get_parent_detail(parent_id)
+        
+        # Get students for this parent
+        cursor.execute("SELECT first_name, last_name FROM students WHERE family_id = %s", (parent['family_id'],))
+        students = [f"{s['first_name']} {s['last_name']}" for s in cursor.fetchall()]
+        
+        return ParentDetailResponse(
+            id=parent['id'],
+            name=parent['full_name'],
+            relationship=parent['relationship'],
+            phone=parent['phone'],
+            email=parent['email'],
+            preferredChannel=parent['preferred_channel'],
+            students=students,
+            lastActivity="No recent activity",
+            notes=parent['notes'] or "",
+        )
     except HTTPException:
         raise
     except Exception as e:
+        print(f"Error fetching parent detail: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.post("/parents")
@@ -551,6 +901,17 @@ def create_parent(payload: dict, current_user: AuthUser = Depends(require_any_ro
     db = get_db()
     cursor = db.cursor()
     try:
+        email = payload.get('email')
+        if not email or not str(email).strip():
+            raise HTTPException(status_code=422, detail="email is required")
+
+        cursor.execute(
+            "SELECT 1 FROM parents WHERE school_id = %s AND email = %s",
+            (current_user.schoolId, email)
+        )
+        if cursor.fetchone():
+            raise HTTPException(status_code=409, detail="Parent with this email already exists")
+
         parent_id = str(uuid.uuid4())
         query = """
             INSERT INTO parents (id, school_id, family_id, full_name, email, phone, relationship, preferred_channel, created_at)
@@ -561,16 +922,24 @@ def create_parent(payload: dict, current_user: AuthUser = Depends(require_any_ro
             current_user.schoolId,
             payload.get('family_id'),
             payload.get('full_name'),
-            payload.get('email'),
+            email,
             payload.get('phone'),
             payload.get('relationship'),
             payload.get('preferred_channel', 'email')
         ))
         db.commit()
         return {"success": True, "parent_id": parent_id}
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as e:
+        db.rollback()
+        print(f"Integrity error creating parent: {e}")
+        raise HTTPException(status_code=409, detail="Parent with this email already exists")
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error creating parent: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create parent")
     finally:
         cursor.close()
 
@@ -611,23 +980,68 @@ def update_parent(parent_id: str, payload: dict, current_user: AuthUser = Depend
         raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error updating parent: {e}")
+        raise HTTPException(status_code=500, detail="Failed to update parent")
     finally:
         cursor.close()
 
 
 @router.delete("/parents/{parent_id}")
-def delete_parent(parent_id: str, current_user: AuthUser = Depends(require_role("school_admin"))) -> dict:
+def delete_parent(
+    parent_id: str,
+    force: bool = Query(False, description="If True, hard-delete. Only super_admin may use this."),
+    current_user: AuthUser = Depends(require_role("school_admin"))
+) -> dict:
     db = get_db()
     cursor = db.cursor()
     try:
-        query = "DELETE FROM parents WHERE id = %s AND school_id = %s"
-        cursor.execute(query, (parent_id, current_user.schoolId))
+        cursor.execute(
+            "SELECT family_id FROM parents WHERE id = %s AND school_id = %s",
+            (parent_id, current_user.schoolId)
+        )
+        parent_row = cursor.fetchone()
+        if not parent_row:
+            raise HTTPException(status_code=404, detail="Parent not found")
+
+        family_id = parent_row['family_id']
+        if family_id:
+            cursor.execute(
+                "SELECT COUNT(*) as cnt FROM families WHERE id = %s AND billing_contact_parent_id = %s AND school_id = %s",
+                (family_id, parent_id, current_user.schoolId)
+            )
+            count = cursor.fetchone()['cnt']
+            if count > 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "BILLING_CONTACT",
+                        "message": "Cannot delete billing contact. Reassign family billing contact first.",
+                        "family_id": family_id
+                    }
+                )
+
+        if force:
+            if current_user.role != "super_admin":
+                raise HTTPException(status_code=403, detail="Only super_admin may hard-delete parents")
+            cursor.execute(
+                "DELETE FROM parents WHERE id = %s AND school_id = %s",
+                (parent_id, current_user.schoolId)
+            )
+        else:
+            cursor.execute(
+                "UPDATE parents SET status = 'inactive', updated_at = NOW() WHERE id = %s AND school_id = %s",
+                (parent_id, current_user.schoolId)
+            )
+
         db.commit()
         return {"success": True, "id": parent_id}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"Error deleting parent: {e}")
+        raise HTTPException(status_code=500, detail="Failed to delete parent")
     finally:
         cursor.close()
 
@@ -687,18 +1101,141 @@ def convert_lead(lead_id: str, payload: ConvertLeadRequest, current_user: AuthUs
         cursor.close()
 
 
+class StudentCreateReq(BaseModel):
+    first_name: str
+    last_name: str
+    admission_no: Optional[str] = None
+    gender: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    family_id: Optional[str] = None
+    class_id: Optional[str] = None
+    lead_id: Optional[str] = None
+
+
+@router.post("/students")
+def create_student(payload: StudentCreateReq, current_user: AuthUser = Depends(require_any_role(["school_admin", "admissions_officer", "teacher"]))) -> dict:
+    errors = []
+    if not payload.first_name or not payload.first_name.strip():
+        errors.append({"loc": ["body", "first_name"], "msg": "First name is required"})
+    if not payload.last_name or not payload.last_name.strip():
+        errors.append({"loc": ["body", "last_name"], "msg": "Last name is required"})
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        student_id = str(uuid.uuid4())
+        cursor.execute(
+            """INSERT INTO students (id, school_id, first_name, last_name, admission_no, gender, date_of_birth, family_id, class_id, lead_id, status, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'active', NOW())""",
+            (
+                student_id,
+                current_user.schoolId,
+                payload.first_name.strip(),
+                payload.last_name.strip(),
+                payload.admission_no,
+                payload.gender,
+                payload.date_of_birth,
+                payload.family_id,
+                payload.class_id,
+                payload.lead_id,
+            ),
+        )
+        db.commit()
+        return {"success": True, "id": student_id, "student_id": student_id}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
+
+
 @router.get("/students", response_model=StudentsResponse)
 def students(current_user: AuthUser = Depends(get_current_user)) -> StudentsResponse:
     if not has_permission(current_user, "students:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_students()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT s.id, s.first_name, s.last_name, s.status, s.created_at,
+                   c.name as class_name, p.full_name as guardian_name
+            FROM students s
+            LEFT JOIN classes c ON s.class_id = c.id
+            LEFT JOIN families f ON s.family_id = f.id
+            LEFT JOIN parents p ON f.billing_contact_parent_id = p.id
+            WHERE s.school_id = %s
+        """
+        cursor.execute(query, (current_user.schoolId,))
+        students_data = cursor.fetchall()
+        
+        student_items = [
+            StudentItem(
+                id=s['id'],
+                fullName=f"{s['first_name']} {s['last_name']}",
+                className=s['class_name'] or "Unassigned",
+                guardian=s['guardian_name'] or "Unknown",
+                attendance="0%",
+                behaviour="Unknown",
+                medicalFlag="None"
+            )
+            for s in students_data
+        ]
+        
+        return StudentsResponse(students=student_items)
+    except Exception as e:
+        print(f"Error fetching students: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/students/{student_id}", response_model=StudentDetailResponse)
 def student_detail(student_id: str, current_user: AuthUser = Depends(get_current_user)) -> StudentDetailResponse:
     if not has_permission(current_user, "students:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_student_detail(student_id)
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT s.*, c.name as class_name, p.full_name as guardian_name
+            FROM students s
+            LEFT JOIN classes c ON s.class_id = c.id
+            LEFT JOIN families f ON s.family_id = f.id
+            LEFT JOIN parents p ON f.billing_contact_parent_id = p.id
+            WHERE s.id = %s AND s.school_id = %s
+        """
+        cursor.execute(query, (student_id, current_user.schoolId))
+        student = cursor.fetchone()
+        
+        if not student:
+            raise HTTPException(status_code=404, detail="Student not found")
+        
+        return StudentDetailResponse(
+            id=student['id'],
+            fullName=f"{student['first_name']} {student['last_name']}",
+            className=student['class_name'] or "Unassigned",
+            guardian=student['guardian_name'] or "Unknown",
+            attendance="0%",
+            behaviour="Unknown",
+            medicalFlag="None",
+            nextAssessment="TBD",
+            feeStatus="Unknown",
+            documents=[],
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error fetching student detail: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.patch("/students/{student_id}")
@@ -717,6 +1254,10 @@ def update_student(student_id: str, payload: dict, current_user: AuthUser = Depe
             update_data['date_of_birth'] = payload['date_of_birth']
         if payload.get('status'):
             update_data['status'] = payload['status']
+        if payload.get('class_id'):
+            update_data['class_id'] = payload['class_id']
+        if payload.get('family_id'):
+            update_data['family_id'] = payload['family_id']
         
         if not update_data:
             raise HTTPException(status_code=400, detail="No fields to update")
@@ -742,11 +1283,98 @@ def update_student(student_id: str, payload: dict, current_user: AuthUser = Depe
         cursor.close()
 
 
+@router.delete("/students/{student_id}")
+def delete_student(student_id: str, force: Optional[bool] = False, current_user: AuthUser = Depends(require_any_role(["school_admin", "admissions_officer", "teacher"]))) -> dict:
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        if current_user.role == 'teacher' and force:
+            raise HTTPException(status_code=403, detail="Teachers cannot hard-delete students. Contact a school administrator.")
+        if force and current_user.role != 'super_admin':
+            raise HTTPException(status_code=403, detail="Only super admin can hard-delete students")
+
+        if not force:
+            cursor.execute(
+                "UPDATE students SET status='inactive', updated_at=NOW() WHERE id=%s AND school_id=%s",
+                (student_id, current_user.schoolId)
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail={"student_id": ["Student not found"]})
+            mode = "soft"
+        else:
+            cursor.execute(
+                "DELETE FROM students WHERE id=%s AND school_id=%s",
+                (student_id, current_user.schoolId)
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail={"student_id": ["Student not found"]})
+            mode = "hard"
+
+        db.commit()
+        return {"success": True, "id": student_id, "mode": mode}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        print(e)
+        raise HTTPException(status_code=500, detail="Could not delete student")
+    finally:
+        cursor.close()
+
+
 @router.get("/finance/overview", response_model=FinanceResponse)
 def finance(current_user: AuthUser = Depends(get_current_user)) -> FinanceResponse:
     if not has_permission(current_user, "finance:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_finance()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        # Get summary data
+        cursor.execute("SELECT SUM(amount_due) as total_billed, SUM(amount_paid) as total_collected FROM invoices WHERE school_id = %s", (current_user.schoolId,))
+        summary = cursor.fetchone()
+        
+        cursor.execute("SELECT SUM(amount_due - amount_paid) as outstanding FROM invoices WHERE school_id = %s", (current_user.schoolId,))
+        outstanding_result = cursor.fetchone()
+        outstanding = outstanding_result['outstanding'] if outstanding_result and outstanding_result['outstanding'] else 0
+        
+        total_billed = summary['total_billed'] if summary and summary['total_billed'] else 0
+        total_collected = summary['total_collected'] if summary and summary['total_collected'] else 0
+        collection_rate = f"{int((total_collected / total_billed * 100)) if total_billed > 0 else 0}%"
+        
+        # Get invoices
+        cursor.execute("SELECT * FROM invoices WHERE school_id = %s ORDER BY created_at DESC LIMIT 10", (current_user.schoolId,))
+        invoices_data = cursor.fetchall()
+        
+        invoice_items = [
+            InvoiceItem(
+                id=inv['id'],
+                student=f"Student {inv['student_id']}",
+                term="Current Term",
+                amountDue=f"NGN {inv['amount_due']:,.0f}",
+                amountPaid=f"NGN {inv['amount_paid']:,.0f}",
+                dueDate=str(inv['due_date']) if inv['due_date'] else "N/A",
+                status=inv['status']
+            )
+            for inv in invoices_data
+        ]
+        
+        return FinanceResponse(
+            summary=FinanceSummary(
+                totalBilled=f"NGN {total_billed:,.0f}",
+                totalCollected=f"NGN {total_collected:,.0f}",
+                overdue=f"NGN {outstanding:,.0f}",
+                collectionRate=collection_rate
+            ),
+            invoices=invoice_items,
+            debtors=[]
+        )
+    except Exception as e:
+        print(f"Error fetching finance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/finance/debtors")
@@ -822,16 +1450,33 @@ def debtors(current_user: AuthUser = Depends(get_current_user)):
 def fee_structures(current_user: AuthUser = Depends(get_current_user)) -> FeeStructuresResponse:
     if not has_permission(current_user, "finance:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    supabase = get_supabase_client()
+    
+    db = get_db()
+    cursor = db.cursor()
     try:
         if current_user.schoolId:
-            result = supabase.table('fee_structures').select('*').eq('school_id', current_user.schoolId).execute()
-            if result.data:
-                return demo_data.get_fee_structures()
-        return demo_data.get_fee_structures()
+            cursor.execute("SELECT * FROM fee_structures WHERE school_id = %s", (current_user.schoolId,))
+            fee_structures_data = cursor.fetchall()
+            
+            fee_structure_items = [
+                FeeStructureItem(
+                    id=fs['id'],
+                    className=fs['class_name'],
+                    termName=fs['term_name'],
+                    title=fs['title'],
+                    amount=f"NGN {fs['amount']:,.0f}",
+                    dueDays=fs['due_days']
+                )
+                for fs in fee_structures_data
+            ]
+            
+            return FeeStructuresResponse(items=fee_structure_items)
+        return FeeStructuresResponse(items=[])
     except Exception as e:
         print(f"Error fetching fee structures: {e}")
-        return demo_data.get_fee_structures()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.post("/finance/fee-structures")
@@ -883,21 +1528,48 @@ def delete_fee_structure(fee_id: str, current_user: AuthUser = Depends(require_r
 
 @router.post("/invoices", response_model=InvoiceDetailResponse)
 def create_invoice(payload: InvoiceCreateRequest, current_user: AuthUser = Depends(require_any_role(["school_admin", "bursar"]))) -> InvoiceDetailResponse:
-    supabase = get_supabase_client()
+    db = get_db()
+    cursor = db.cursor()
     try:
-        result = supabase.table('invoices').insert({
-            'school_id': current_user.schoolId,
-            'student_id': payload.studentId,
-            'fee_structure_id': payload.feeStructureId,
-            'invoice_number': payload.invoiceNumber,
-            'status': 'draft',
-            'amount_due': payload.amountDue,
-            'amount_paid': 0,
-            'due_date': payload.dueDate
-        }).execute()
-        return demo_data.create_invoice(payload, current_user.schoolId)
+        invoice_id = str(uuid.uuid4())
+        query = """
+            INSERT INTO invoices (id, school_id, student_id, fee_structure_id, invoice_number, status, amount_due, amount_paid, due_date, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        """
+        cursor.execute(query, (
+            invoice_id,
+            current_user.schoolId,
+            payload.studentId,
+            payload.feeStructureId,
+            payload.invoiceNumber,
+            'draft',
+            payload.amountDue,
+            0,
+            payload.dueDate
+        ))
+        db.commit()
+        
+        # Fetch the created invoice
+        cursor.execute("SELECT * FROM invoices WHERE id = %s", (invoice_id,))
+        invoice = cursor.fetchone()
+        
+        return InvoiceDetailResponse(
+            id=invoice['id'],
+            student=f"Student {invoice['student_id']}",
+            term=payload.term,
+            amountDue=f"NGN {invoice['amount_due']:,.0f}",
+            amountPaid=f"NGN {invoice['amount_paid']:,.0f}",
+            dueDate=payload.dueDate,
+            status=invoice['status'],
+            issuedAt=invoice['created_at'].isoformat() if invoice['created_at'] else "",
+            lineItems=[],
+            payments=[]
+        )
     except Exception as e:
+        db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.patch("/invoices/{invoice_id}")
@@ -930,12 +1602,44 @@ def delete_invoice(invoice_id: str, current_user: AuthUser = Depends(require_rol
 
 @router.post("/payments", response_model=PaymentRecord)
 def record_payment(payload: PaymentRecord, current_user: AuthUser = Depends(require_any_role(["school_admin", "bursar"]))) -> PaymentRecord:
-    return demo_data.record_payment(payload)
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        payment_id = str(uuid.uuid4())
+        query = """
+            INSERT INTO payments (id, school_id, invoice_id, amount, method, transaction_reference, status, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+        """
+        cursor.execute(query, (
+            payment_id,
+            current_user.schoolId,
+            payload.invoiceId if hasattr(payload, 'invoiceId') else None,
+            float(payload.amount.replace('NGN', '').replace(',', '').strip()) if isinstance(payload.amount, str) else payload.amount,
+            payload.method,
+            payload.transactionReference if hasattr(payload, 'transactionReference') else None,
+            'completed'
+        ))
+        db.commit()
+        
+        return PaymentRecord(
+            method=payload.method,
+            amount=payload.amount,
+            paidAt=datetime.now().isoformat()
+        )
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.post("/payments/paystack/initialize", response_model=PaystackInitResponse)
 def init_paystack(current_user: AuthUser = Depends(require_any_role(["school_admin", "bursar"]))) -> PaystackInitResponse:
-    return demo_data.init_paystack()
+    # TODO: Implement with actual Paystack API
+    return PaystackInitResponse(
+        authorization_url="https://paystack.com/pay/demo",
+        reference="demo-ref"
+    )
 
 
 @router.post("/payments/flutterwave/initialize", response_model=FlutterwaveInitResponse)
@@ -967,11 +1671,31 @@ def initialize_payment(payload: dict, current_user: AuthUser = Depends(get_curre
     }
 
 
-@router.get("/messages/overview", response_model=MessagingResponse)
+@router.get("/messaging", response_model=MessagingResponse)
 def messaging(current_user: AuthUser = Depends(get_current_user)) -> MessagingResponse:
     if not has_permission(current_user, "messaging:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_messaging()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        # Get messaging metrics
+        cursor.execute("SELECT COUNT(*) as count FROM messages WHERE school_id = %s", (current_user.schoolId,))
+        total_messages = cursor.fetchone()['count']
+        
+        return MessagingResponse(
+            metrics=[
+                MessagingMetric(channel="Email", sent="0", openRate="0%", delivery="0%"),
+                MessagingMetric(channel="SMS", sent="0", openRate="0%", delivery="0%"),
+                MessagingMetric(channel="WhatsApp", sent="0", openRate="0%", delivery="0%"),
+            ],
+            campaigns=[]
+        )
+    except Exception as e:
+        print(f"Error fetching messaging: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/messages/templates", response_model=MessageTemplatesResponse)
@@ -1169,23 +1893,82 @@ def broadcast_message(payload: BroadcastRequest, current_user: AuthUser = Depend
 def tickets(current_user: AuthUser = Depends(get_current_user)) -> HelpdeskResponse:
     if not has_permission(current_user, "tickets:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_helpdesk()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT t.id, t.subject, t.status, t.priority, t.created_at,
+                   p.full_name as parent_name, u.full_name as assignee_name
+            FROM tickets t
+            LEFT JOIN parents p ON t.parent_id = p.id
+            LEFT JOIN users u ON t.assignee_id = u.id
+            WHERE t.school_id = %s
+        """
+        cursor.execute(query, (current_user.schoolId,))
+        tickets_data = cursor.fetchall()
+        
+        ticket_items = [
+            TicketItem(
+                id=t['id'],
+                subject=t['subject'],
+                parent=t['parent_name'] or "Unknown",
+                priority=t['priority'],
+                assignee=t['assignee_name'] or "Unassigned",
+                sla="Not set",
+                status=t['status']
+            )
+            for t in tickets_data
+        ]
+        
+        return HelpdeskResponse(tickets=ticket_items)
+    except Exception as e:
+        print(f"Error fetching tickets: {e}")
+        raise HTTPException(status_code=500, detail="An error occurred while fetching tickets.")
+    finally:
+        cursor.close()
 
 
 @router.get("/tickets/{ticket_id}", response_model=TicketDetailResponse)
 def ticket_detail(ticket_id: str, current_user: AuthUser = Depends(get_current_user)) -> TicketDetailResponse:
     if not has_permission(current_user, "tickets:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    supabase = get_supabase_client()
+    
+    db = get_db()
+    cursor = db.cursor()
     try:
-        result = supabase.table('tickets').select('*').eq('id', ticket_id).eq('school_id', current_user.schoolId).execute()
-        if not result.data:
+        query = """
+            SELECT t.*, p.full_name as parent_name, u.full_name as assignee_name
+            FROM tickets t
+            LEFT JOIN parents p ON t.parent_id = p.id
+            LEFT JOIN users u ON t.assignee_id = u.id
+            WHERE t.id = %s AND t.school_id = %s
+        """
+        cursor.execute(query, (ticket_id, current_user.schoolId))
+        ticket = cursor.fetchone()
+        
+        if not ticket:
             raise HTTPException(status_code=404, detail="Ticket not found")
-        return demo_data.get_ticket_detail(ticket_id)
+        
+        return TicketDetailResponse(
+            id=ticket['id'],
+            subject=ticket['subject'],
+            parent=ticket['parent_name'] or "Unknown",
+            priority=ticket['priority'],
+            assignee=ticket['assignee_name'] or "Unassigned",
+            sla="Not set",
+            status=ticket['status'],
+            description=ticket['description'] or "",
+            createdAt=ticket['created_at'].isoformat() if ticket['created_at'] else "",
+            timeline=[{"time": "00:00", "note": "Ticket created"}]
+        )
     except HTTPException:
         raise
     except Exception as e:
+        print(f"Error fetching ticket detail: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.post("/tickets")
@@ -1240,23 +2023,95 @@ def delete_ticket(ticket_id: str, current_user: AuthUser = Depends(require_role(
 
 @router.get("/invoices/{invoice_id}", response_model=InvoiceDetailResponse)
 def invoice_detail(invoice_id: str, current_user: AuthUser = Depends(get_current_user)) -> InvoiceDetailResponse:
-    return demo_data.get_invoice_detail(invoice_id)
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        query = """
+            SELECT i.*, s.first_name, s.last_name
+            FROM invoices i
+            LEFT JOIN students s ON i.student_id = s.id
+            WHERE i.id = %s AND i.school_id = %s
+        """
+        cursor.execute(query, (invoice_id, current_user.schoolId))
+        invoice = cursor.fetchone()
+        
+        if not invoice:
+            raise HTTPException(status_code=404, detail="Invoice not found")
+        
+        # Get payments for this invoice
+        cursor.execute("SELECT * FROM payments WHERE invoice_id = %s", (invoice_id,))
+        payments_data = cursor.fetchall()
+        
+        payments = [
+            PaymentRecord(
+                method=p['method'],
+                amount=f"NGN {p['amount']:,.0f}",
+                paidAt=p['created_at'].isoformat() if p['created_at'] else ""
+            )
+            for p in payments_data
+        ]
+        
+        return InvoiceDetailResponse(
+            id=invoice['id'],
+            student=f"{invoice['first_name']} {invoice['last_name']}" if invoice['first_name'] else "Unknown",
+            term="Current Term",
+            amountDue=f"NGN {invoice['amount_due']:,.0f}",
+            amountPaid=f"NGN {invoice['amount_paid']:,.0f}",
+            dueDate=str(invoice['due_date']) if invoice['due_date'] else "N/A",
+            status=invoice['status'],
+            issuedAt=invoice['created_at'].isoformat() if invoice['created_at'] else "",
+            lineItems=[],
+            payments=payments
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error fetching invoice detail: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/staff/overview", response_model=StaffResponse)
 def staff(current_user: AuthUser = Depends(get_current_user)) -> StaffResponse:
     if not has_permission(current_user, "staff:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    supabase = get_supabase_client()
+    
+    db = get_db()
+    cursor = db.cursor()
     try:
-        if current_user.schoolId:
-            result = supabase.table('users').select('*').eq('school_id', current_user.schoolId).execute()
-            if result.data:
-                return demo_data.get_staff()
-        return demo_data.get_staff()
+        # Get staff metrics
+        cursor.execute("SELECT COUNT(*) as count FROM users WHERE school_id = %s", (current_user.schoolId,))
+        staff_count = cursor.fetchone()['count']
+        
+        # Get staff members
+        cursor.execute("SELECT id, full_name, role FROM users WHERE school_id = %s", (current_user.schoolId,))
+        staff_data = cursor.fetchall()
+        
+        staff_members = [
+            StaffMember(
+                name=s['full_name'],
+                role=s['role'],
+                attendance="0%",
+                responseTime="0m",
+                performance="N/A"
+            )
+            for s in staff_data
+        ]
+        
+        return StaffResponse(
+            metrics=[
+                StaffMetric(label="Total Staff", value=str(staff_count), note="Active staff members"),
+                StaffMetric(label="Average Response", value="0m", note="Help desk and bursary combined"),
+                StaffMetric(label="Parent Reply Score", value="0/5", note="Last 30 days sentiment"),
+            ],
+            people=staff_members
+        )
     except Exception as e:
         print(f"Error fetching staff: {e}")
-        return demo_data.get_staff()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.post("/staff")
@@ -1337,7 +2192,35 @@ def delete_staff(staff_id: str, current_user: AuthUser = Depends(require_role("s
 def reports(current_user: AuthUser = Depends(get_current_user)) -> ReportsResponse:
     if not has_permission(current_user, "reports:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    return demo_data.get_reports()
+    
+    db = get_db()
+    cursor = db.cursor()
+    try:
+        # Get report data from database
+        cursor.execute("SELECT COUNT(*) as count FROM students WHERE school_id = %s", (current_user.schoolId,))
+        student_count = cursor.fetchone()['count']
+        
+        cursor.execute("SELECT COUNT(*) as count FROM leads WHERE school_id = %s", (current_user.schoolId,))
+        lead_count = cursor.fetchone()['count']
+        
+        cursor.execute("SELECT SUM(amount_due - amount_paid) as outstanding FROM invoices WHERE school_id = %s", (current_user.schoolId,))
+        outstanding_result = cursor.fetchone()
+        outstanding = outstanding_result['outstanding'] if outstanding_result and outstanding_result['outstanding'] else 0
+        
+        return ReportsResponse(
+            cards=[
+                ReportCard(title="Total Students", insight=f"Currently enrolled students", value=str(student_count)),
+                ReportCard(title="Active Leads", insight=f"Leads in admissions pipeline", value=str(lead_count)),
+                ReportCard(title="Outstanding Fees", insight=f"Pending fee collection", value=f"NGN {outstanding:,.0f}"),
+            ],
+            admissionsTrend=[],
+            collectionsTrend=[]
+        )
+    except Exception as e:
+        print(f"Error fetching reports: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cursor.close()
 
 
 @router.get("/reports/{report_name}", response_model=ReportResponse)
@@ -1356,41 +2239,121 @@ def report_detail(report_name: str, current_user: AuthUser = Depends(get_current
 def settings_overview(current_user: AuthUser = Depends(get_current_user)) -> SettingsResponse:
     if not has_permission(current_user, "settings:view"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
-    
-    # Fetch actual school data from DB
+
     school_name = "Your School"
-    school_email = ""
-    
+    school_slug = ""
+    school_type = ""
+    primary_contact = current_user.email or "Not configured"
+    metadata: dict = {}
+    paystack_configured = False
+    flutterwave_configured = False
+    termii_configured = False
+    smtp_configured = False
+    whatsapp_configured = False
+
     db = get_db()
     cursor = db.cursor()
     try:
         if current_user.schoolId:
-            cursor.execute("SELECT name, slug FROM schools WHERE id = %s", (current_user.schoolId,))
-            school_result = cursor.fetchone()
-            if school_result:
-                school_name = school_result['name']
-                slug = school_result.get('slug', '')
-                # Derive a sensible primary contact email from the slug if available
-                if slug:
-                    school_email = f"hello@{slug}.ng"
+            cursor.execute(
+                "SELECT name, slug, school_type, metadata, email, phone, address FROM schools WHERE id = %s",
+                (current_user.schoolId,),
+            )
+            row = cursor.fetchone()
+            if row:
+                school_name = row.get("name") or school_name
+                school_slug = row.get("slug") or ""
+                school_type = row.get("school_type") or ""
+                if row.get("email"):
+                    primary_contact = row["email"]
+                if row.get("metadata") and isinstance(row["metadata"], dict):
+                    metadata = row["metadata"]
+                elif row.get("metadata") and isinstance(row["metadata"], str):
+                    import json as _json
+                    try:
+                        metadata = _json.loads(row["metadata"])
+                    except Exception:
+                        metadata = {}
     finally:
         cursor.close()
-    
-    # Use demo template but inject real school identity
-    settings = demo_data.get_settings()
-    for group in settings.groups:
-        if group.title == "School Identity":
-            for item in group.items:
-                if item.label == "School name":
-                    item.value = school_name
-                elif item.label == "Primary contact":
-                    item.value = school_email or (current_user.email if current_user.email else "Not configured")
-        elif group.title == "Communication Channels":
-            for item in group.items:
-                if item.label == "Termii sender":
-                    # Use a short version of the school name (first 11 chars) as sender ID
-                    item.value = school_name[:11]
-    return settings
+
+    school_phone = ""
+    school_address = ""
+    try:
+        supabase = get_supabase_client()
+        sres = supabase.table("schools").select("phone, address, metadata").eq("id", current_user.schoolId).execute()
+        if sres.data and len(sres.data) > 0:
+            r = sres.data[0]
+            school_phone = r.get("phone") or ""
+            school_address = r.get("address") or ""
+            if not metadata and r.get("metadata") and isinstance(r["metadata"], dict):
+                metadata = r["metadata"]
+    except Exception:
+        pass
+
+    if isinstance(metadata, dict):
+        paystack_configured = bool(metadata.get("paystack_public_key") or metadata.get("paystack_secret_key"))
+        flutterwave_configured = bool(metadata.get("flutterwave_public_key") or metadata.get("flutterwave_secret_key"))
+        termii_configured = bool(metadata.get("termii_api_key") or metadata.get("termii_sender_id"))
+        smtp_configured = bool(metadata.get("smtp_host"))
+        whatsapp_configured = bool(metadata.get("whatsapp_api_key"))
+
+    if school_slug and (not primary_contact or primary_contact == "Not configured"):
+        primary_contact = f"hello@{school_slug}.ng"
+
+    identity_items = [
+        SettingItem(label="School name", value=school_name),
+        SettingItem(label="School type", value=school_type or "Not set"),
+        SettingItem(label="Primary contact", value=primary_contact),
+        SettingItem(label="Phone number", value=school_phone or "Not configured"),
+        SettingItem(label="Address", value=school_address or "Not configured"),
+        SettingItem(label="Termii sender", value=school_name[:11] if school_name else ""),
+    ]
+
+    payment_items = [
+        SettingItem(label="Paystack", value="Connected" if paystack_configured else "Not configured"),
+        SettingItem(label="Flutterwave", value="Connected" if flutterwave_configured else "Not configured"),
+        SettingItem(label="Default provider", value="Paystack" if paystack_configured else ("Flutterwave" if flutterwave_configured else "None")),
+        SettingItem(label="Currency", value=metadata.get("currency", "NGN") if isinstance(metadata, dict) else "NGN"),
+    ]
+
+    comm_items = [
+        SettingItem(label="Email (SMTP)", value="Connected" if smtp_configured else "Not configured"),
+        SettingItem(label="SMS (Termii)", value="Connected" if termii_configured else "Not configured"),
+        SettingItem(label="WhatsApp", value="Connected" if whatsapp_configured else "Not configured"),
+        SettingItem(label="Termii sender", value=school_name[:11] if school_name else ""),
+    ]
+
+    security_items = [
+        SettingItem(label="Session timeout", value=metadata.get("session_timeout_minutes", "60") if isinstance(metadata, dict) else "60"),
+        SettingItem(label="Two-factor auth", value=metadata.get("2fa_enabled", "Disabled") if isinstance(metadata, dict) else "Disabled"),
+        SettingItem(label="Password policy", value=metadata.get("password_policy", "Standard") if isinstance(metadata, dict) else "Standard"),
+    ]
+
+    groups = [
+        SettingGroup(
+            title="School Identity",
+            description="Core school identity and contact information.",
+            items=identity_items,
+        ),
+        SettingGroup(
+            title="Payment Integrations",
+            description="Status of payment provider configurations.",
+            items=payment_items,
+        ),
+        SettingGroup(
+            title="Communication Channels",
+            description="Messaging and notification channel configuration.",
+            items=comm_items,
+        ),
+        SettingGroup(
+            title="Security",
+            description="Authentication and access control settings.",
+            items=security_items,
+        ),
+    ]
+
+    return SettingsResponse(groups=groups)
 
 
 @router.patch("/settings")
@@ -1697,26 +2660,47 @@ def update_user(user_id: str, payload: dict, current_user: AuthUser = Depends(re
 
 
 @router.delete("/settings/users/{user_id}")
-def delete_user(user_id: str, current_user: AuthUser = Depends(require_role("school_admin"))):
+def delete_user(user_id: str, force: bool = False, current_user: AuthUser = Depends(require_any_role(["super_admin", "school_admin"]))):
     """Delete a user"""
+    db = get_db()
+    cursor = db.cursor()
     supabase = get_supabase_client()
     try:
-        # Delete user role
-        supabase.table('user_roles').delete().eq('user_id', user_id).execute()
-        
-        # Delete user from database
-        supabase.table('users').delete().eq('id', user_id).eq('school_id', current_user.schoolId).execute()
-        
-        # Delete from Supabase Auth (requires admin privileges)
-        try:
-            supabase.auth.admin.delete_user(user_id)
-        except Exception as e:
-            print(f"Could not delete from auth: {e}")
-        
-        return {"success": True, "id": user_id}
+        cursor.execute("""
+            SELECT u.id, r.name as role_name
+            FROM users u
+            JOIN roles r ON u.role_id = r.id
+            WHERE u.id = %s AND u.school_id = %s
+        """, (user_id, current_user.schoolId))
+        target = cursor.fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        if target['role_name'] == 'super_admin' and current_user.role != 'super_admin':
+            raise HTTPException(status_code=403, detail="Cannot delete a super_admin user")
+
+        if force:
+            if current_user.role != 'super_admin':
+                raise HTTPException(status_code=403, detail="Only super_admin can force delete users")
+            cursor.execute("DELETE FROM users WHERE id = %s AND school_id = %s", (user_id, current_user.schoolId))
+            try:
+                supabase.auth.admin.delete_user(user_id)
+            except Exception as e:
+                print(f"Could not delete from auth: {e}")
+        else:
+            cursor.execute("UPDATE users SET status = 'inactive' WHERE id = %s AND school_id = %s", (user_id, current_user.schoolId))
+
+        db.commit()
+        return {"success": True, "id": user_id, "mode": "hard_deleted" if force else "soft_deleted"}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
+        db.rollback()
         print(f"Error deleting user: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to delete user")
+    finally:
+        cursor.close()
 
 
 @router.post("/payments/paystack/initialize")

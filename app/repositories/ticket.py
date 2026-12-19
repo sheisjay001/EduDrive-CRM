@@ -140,7 +140,7 @@ class TicketRepository(BaseRepository[Ticket]):
             from datetime import datetime
             stmt = select(Ticket).where(
                 Ticket.school_id == school_id,
-                Ticket.sla_due_at < datetime.utcnow(),
+                Ticket.sla_due_at < datetime.now(timezone.utc),
                 Ticket.status.in_("open", "assigned", "in_progress")
             )
             
@@ -148,7 +148,7 @@ class TicketRepository(BaseRepository[Ticket]):
                 from sqlalchemy import func
                 total_stmt = select(func.count()).select_from(Ticket).where(
                     Ticket.school_id == school_id,
-                    Ticket.sla_due_at < datetime.utcnow(),
+                    Ticket.sla_due_at < datetime.now(timezone.utc),
                     Ticket.status.in_("open", "assigned", "in_progress")
                 )
                 total_result = self.session.execute(total_stmt)
@@ -268,7 +268,7 @@ class TicketRepository(BaseRepository[Ticket]):
             stmt = update(Ticket).where(Ticket.id.in_(ticket_ids)).values(
                 assignee_user_id=assignee_user_id,
                 status="assigned",
-                assigned_at=datetime.utcnow()
+                assigned_at=datetime.now(timezone.utc)
             )
             result = self.session.execute(stmt)
             self.session.commit()
