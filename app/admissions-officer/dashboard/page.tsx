@@ -22,9 +22,9 @@ export default function AdmissionsOfficerDashboardPage() {
     >
       <KpiGrid items={[
         { label: "Active Leads", value: String(leads.length), change: "Current leads tracked", tone: "neutral" },
-        { label: "Conversions", value: pipeline.find((s: any) => s.stage === "Enrolled")?.count ?? "0", change: "Converted this term", tone: "good" },
+        { label: "Conversions", value: String(pipeline.find((s: any) => s.stage === "Enrolled")?.count ?? 0), change: "Converted this term", tone: "good" },
         { label: "Pending Follow-up", value: String(leads.length > 0 ? Math.ceil(leads.length * 0.4) : 0), change: pipeline.length > 0 ? "Review pipeline" : "No action needed", tone: leads.length > 0 ? "warn" : "neutral" },
-        { label: "Enrolled This Term", value: pipeline.find((s: any) => s.stage === "Enrolled")?.count ?? "0", change: pipeline.length > 0 ? "+15% vs last term" : "First enrollment upcoming", tone: "good" },
+        { label: "Enrolled This Term", value: String(pipeline.find((s: any) => s.stage === "Enrolled")?.count ?? 0), change: pipeline.length > 0 ? "+15% vs last term" : "First enrollment upcoming", tone: "good" },
       ]} />
 
       <div className="grid gap-6 mt-6 xl:grid-cols-[1.1fr_0.9fr]">

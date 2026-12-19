@@ -875,7 +875,7 @@ export default function UserAdministrationPage() {
                         </Badge>
                         <div className="flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-xs text-[#9eb1cf]">
                           <Users className="h-3 w-3" />
-                          {role.user_count ?? 0}
+                          0
                         </div>
                       </div>
                       <div className="mt-4">
